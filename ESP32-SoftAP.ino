@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <WebServer.h>
+#include <ArduinoJson.h>
 
 #include "FS.h"
 #include "SD.h"
@@ -39,21 +40,100 @@ void setup() {
   });
 
   server.on("/list", []() {
-    File root = SD.open("/");
+    File html = SD.open("/Web/list.html");
+    server.streamFile(html, "text/html");
+    html.close();
+  });
+
+  server.on("/get-list", []() {
+    File root = SD.open("/Thumbnails");
+    if (!root || !root.isDirectory()) {
+      server.send(500, "application/json", "{\"error\":\"Cannot open /Thumbnails\"}");
+      return;
+    }
+
+    // JSON 構築
+    DynamicJsonDocument doc(1024);
+    JsonArray data = doc.createNestedArray("data");
+
     File file = root.openNextFile();
 
-    Serial.println(file);
     while (file) {
-      Serial.println(file.name());
+      String name = file.name();
+      // 例: /Thumbnails/thumbnail3.jpg から 3 を取り出す
+      int startIdx = name.lastIndexOf("thumbnail");
+      int endIdx = name.lastIndexOf(".");
+      if (startIdx != -1 && endIdx != -1 && endIdx > startIdx + 9) {
+        String numberStr = name.substring(startIdx + 9, endIdx);
+        int id = numberStr.toInt();
+        JsonObject obj = data.createNestedObject();
+        obj["thumbnail"] = id;
+        obj["image"] = id;
+      }
+      file.close();
       file = root.openNextFile();
     }
 
-    server.send(200, "text/html", "<h1>list</h1>");
+    String json;
+    serializeJson(doc, json);
+    Serial.println(json);
+
+    server.send(200, "application/json", json);
   });
 
-  server.on("/image1.png", []() {
-    File file = SD.open("/image1.png", FILE_READ);
-    server.streamFile(file, "image/png");
+  server.on("/get-thumbnail", []() {
+    Serial.println("Accessed /get-thumbnail.");
+
+    if (!server.hasArg("id")) {
+      Serial.println("Missing id parameter.");
+      server.send(400, "application/json", "{\"error\":\"Missing id parameter\"}");
+      return;
+    }
+
+    int id = server.arg("id").toInt();
+    String path = "/Thumbnails/thumbnail" + String(id) + ".jpg";
+
+    if (!SD.exists(path)) {
+      Serial.println("File not found. ID: [" + String(id) +"]");
+      server.send(404, "application/json", "{\"error\":\"File not found\"}");
+      return;
+    }
+
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+      server.send(500, "application/json", "{\"error\":\"Failed to open file\"}");
+      return;
+    }
+
+    server.streamFile(file, "image/jpg");
+    file.close();
+  });
+
+  server.on("/get-image", []() {
+    Serial.println("Accessed /get-image.");
+    
+    if (!server.hasArg("id")) {
+      Serial.println("Missing id parameter.");
+      server.send(400, "application/json", "{\"error\":\"Missing id parameter\"}");
+      return;
+    }
+
+    int id = server.arg("id").toInt();
+    String path = "/Photos/image" + String(id) + ".jpg";
+
+    if (!SD.exists(path)) {
+      Serial.println("File not found. ID: [" + String(id) +"]");
+      server.send(404, "application/json", "{\"error\":\"File not found\"}");
+      return;
+    }
+
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+      server.send(500, "application/json", "{\"error\":\"Failed to open file\"}");
+      return;
+    }
+
+    server.streamFile(file, "image/jpg");
     file.close();
   });
 
